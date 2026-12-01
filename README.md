@@ -18,7 +18,7 @@ For Quarter 2, after a meeting with Prof. Yusu Wang, our team is pivoting from i
 1. Install dependencies: `pip install -r requirements.txt`
 2. Open `notebooks/cifar10_edm_lab.ipynb` on a GPU runtime and run every cell top to bottom (about 1 hour on an NVIDIA A100 using Google Colab Pro).
 3. Open `notebooks/guidance_mnist.ipynb` on CPU or GPU and run every cell top to bottom (about 60 to 75 minutes on CPU, 10 to 20 minutes on GPU).
-4. Open `notebooks/narfm_cifar10_starter.ipynb` on a Colab GPU and run every cell top to bottom (about 5 hours on a Tesla T4, often across more than one session).
+4. Open `notebooks/narfm_cifar10_starter-2.ipynb` on a Colab GPU and run every cell top to bottom (about 5 hours on a Tesla T4, often across more than one session).
 5. All figures export to `figures/`, metrics write to `results/`, and generated samples cache in `outputs/`.
 6. Compile the report at `report/main.tex` to produce the submission PDF.
 
@@ -27,7 +27,7 @@ For Quarter 2, after a meeting with Prof. Yusu Wang, our team is pivoting from i
 | Path | Contents |
 | --- | --- |
 | `notebooks/` | Lab notebooks: `cifar10_edm_lab.ipynb` and `guidance_mnist.ipynb` |
-| `notebooks/narfm_cifar10_starter.ipynb` | NA-RFM replication on CIFAR-10 for the December 4 final |
+| `notebooks/narfm_cifar10_starter-2.ipynb` | NA-RFM replication on CIFAR-10 for the December 4 final |
 | `scripts/` | Optional helper scripts used outside the notebooks |
 | `figures/` | Plots and sample grids exported for the report |
 | `figures/NARFM/` | NA-RFM sample grids and the offline-parts figure |
@@ -119,11 +119,33 @@ Published EDM FIDs (1.97 unconditional, 1.79 class-conditional) use 50,000 sampl
 
 ### Overview
 
-This section replicates Wang, Belkin, and Wang, General and Efficient Steering of Diffusion Models (ICML 2026). I used the public na-rfm code together with Training-Free Guidance to steer an OpenAI improved DDPM checkpoint on CIFAR-10. The run follows Table 2 of that paper at 256 images per class, which is the scale the November 4 assignment asked for.
+This section replicates Wang, Belkin, and Wang, General and Efficient Steering of Diffusion Models (ICML 2026). I used the public na-rfm code together with Training-Free Guidance to steer an OpenAI improved DDPM checkpoint on CIFAR-10. The run follows Table 2 of that paper at 256 images per class, which is the scale the November 4 assignment asked for. The notebook in the repo is `notebooks/narfm_cifar10_starter-2.ipynb`.
+
+### Quick lookup
+
+NA-RFM steers a frozen diffusion model toward a requested class. Nothing in the U-Net is retrained. The checkpoint CFG experiments mix two neural denoisers. This method builds the class signal outside the network and injects it only while sampling.
+
+It does that in two stages, on different parts of the noise schedule.
+
+**Noise alignment** runs in the early, high-noise steps. It is the same CFG mix as in the checkpoint, but the two guesses come from Gaussian denoisers, not from a second network. One Gaussian is PCA on images of the requested class (5,000 images, 1,000 directions). The other is PCA on all 50,000 training images. A weight lambda pushes the sample from the all-data guess toward the class guess. In the replication that push is on while sigma is at least 3.33, which is sampler steps 0 to 50. Lambda 3 is the milder push. Lambda 8 is the stronger one.
+
+**RFM steering** runs in the later steps. One block of the U-Net (input block 9) turns the noisy image into a feature vector. A recursive feature machine, fit once offline, finds a direction in that feature space that separates the requested class from the other nine. At sample time the features are shifted along that direction, and CFG is applied again with scale s = 2. The direction is fit at a light noise level, sigma about 0.21 (model step t = 60), with a Laplace kernel. AUC on held-out images is the check that the direction actually separates the class. Cars are the easiest (0.969) and cats are the hardest (0.852).
+
+The five rows pull those pieces apart:
+
+| Setting | What is turned on |
+| --- | --- |
+| Unguided | Neither. Plain DDIM from the frozen checkpoint. Accuracy should sit near chance, 10 percent. |
+| Noise alignment only, lambda=3 | Early Gaussian CFG, mild. No RFM. |
+| Noise alignment only, lambda=8 | Same window, stronger push. No RFM. |
+| RFM only | Feature-direction steering at every step. No noise alignment. |
+| NA-RFM | Both. Noise alignment early (lambda=3), RFM while sigma is between 0.01 and 11.69. |
+
+Reading the table in that order is the point of the replication. Unguided is the floor. Noise alignment alone should climb with lambda and then stall. RFM alone should jump near the ceiling. NA-RFM is the paper full method, and on my T4 run it landed at 96.0 percent accuracy, next to RFM only at 96.3 percent.
 
 ### Setup
 
-Open `notebooks/narfm_cifar10_starter.ipynb` on a Google Colab GPU runtime and run the cells from top to bottom. The notebook installs two pinned checkouts on its own:
+Open `notebooks/narfm_cifar10_starter-2.ipynb` on a Google Colab GPU runtime and run the cells from top to bottom. The notebook installs two pinned checkouts on its own:
 
 - na-rfm at commit `8e9619bc6735b03d73056bfdc13dd3659b96e127` (https://github.com/isotrivial/na-rfm)
 - Training-Free Guidance (TFG) at commit `f8d17f3ec2f0e7377dedf7b7bc62fad15f36cb77` (https://github.com/YWolfeee/Training-Free-Guidance)

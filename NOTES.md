@@ -144,7 +144,7 @@ Target_match and pixel_spread miss stroke smoothness, closure of loops, and over
 
 ## NA-RFM Replication Observations
 
-I picked this up again on November 29 and finished it on November 30. The goal was the November 4 assignment: replicate NA-RFM on CIFAR-10 at 256 images per class, using the public code, and bring the numbers into the December 4 final. The notebook is `notebooks/narfm_cifar10_starter.ipynb`.
+I picked this up again on November 29 and finished it on November 30. The goal was the November 4 assignment: replicate NA-RFM on CIFAR-10 at 256 images per class, using the public code, and bring the numbers into the December 4 final. The notebook is `notebooks/narfm_cifar10_starter-2.ipynb`.
 
 ### Offline parts (Section 5a)
 
