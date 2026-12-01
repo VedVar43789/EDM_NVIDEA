@@ -4,3 +4,8 @@ matplotlib
 pandas
 pillow
 scipy
+# NA-RFM replication phase (November 29 to November 30)
+transformers
+datasets
+scikit-learn
+gdown

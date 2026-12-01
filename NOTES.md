@@ -14,6 +14,7 @@
 - [Open Questions for Mentor](#open-questions-for-mentor)
 - [What Worked](#what-worked)
 - [What Did Not Work](#what-did-not-work)
+- [NA-RFM Replication Observations](#na-rfm-replication-observations)
 
 ---
 
@@ -25,6 +26,8 @@
 - 2026-11-01: Ran both notebooks end to end on Google Colab A100. CIFAR-10 full run (Parts 1 to 6) took about 50 minutes. MNIST notebook ran on GPU in about 15 minutes. All figures and metrics saved. worked on [NOTES.md.](http://NOTES.md) Also worked on theory questions in the notebook.
 - 2026-11-02: Drafted checkpoint report in Overleaf. Filled in Preliminary Results with actual numbers. Polished README with reproduction commands.
 - 2026-11-03: worked on [AI-USE.md](http://AI-USE.md).
+- 2026-11-29: Work resumed for the December 4 final. I started the NA-RFM replication on a Colab T4. A Drive backup from November 10 did not restore, so I rebuilt the offline parts from scratch.
+- 2026-11-30: Continued across more Colab sessions, finished the five sampling settings and the metric table, and had the full replication done by the evening.
 
 ---
 
@@ -134,3 +137,72 @@ Target_match and pixel_spread miss stroke smoothness, closure of loops, and over
 - First attempt at Part 5 on a T4 session timed out after Colab disconnected at the 90-minute idle limit. Switching to A100 and keeping the tab active fixed it.
 - Initial MNIST run on CPU took over an hour. Switching DEVICE from "cpu" to "cuda" at the top of the notebook cut it to about 15 minutes.
 - The nearest-training-image comparison was initially confusing because the 1000-image samples looked blurrier than the 100-image ones. I had to realize this is because 20k updates is enough for the 100-image model to fully memorize but not the 1,000-image model.
+
+---
+
+# NA-RFM REPLICATION
+
+## NA-RFM Replication Observations
+
+I picked this up again on November 29 and finished it on November 30. The goal was the November 4 assignment: replicate NA-RFM on CIFAR-10 at 256 images per class, using the public code, and bring the numbers into the December 4 final. The notebook is `notebooks/narfm_cifar10_starter.ipynb`.
+
+### Offline parts (Section 5a)
+
+I built a Gaussian denoiser for all 10 classes. Each one is PCA on 5,000 training images of that class, keeping 1,000 directions.
+
+I also fit an RFM direction for every class. Features come from block 9 at sigma about 0.21 (model step t = 60). The kernel is Laplace with bandwidth 100, regularization 1e-3, 5 iterations, and the top 3 eigenvectors are combined.
+
+RFM AUC on held-out validation:
+
+| Class | AUC |
+| --- | --- |
+| airplane | 0.932 |
+| automobile | 0.969 |
+| bird | 0.881 |
+| cat | 0.852 |
+| deer | 0.895 |
+| dog | 0.891 |
+| frog | 0.953 |
+| horse | 0.894 |
+| ship | 0.951 |
+| truck | 0.946 |
+
+Cats are the hardest class to separate (0.852) and cars are the easiest (0.969). That lines up with how CIFAR-10 looks to me. Cats blur into dogs and deer, while cars are a cleaner shape.
+
+### Five sampling settings (Section 5b)
+
+I generated 256 images per class for each setting. That is 2,560 images per setting and 12,800 images in total. Seeds run from 0 to 255, and every sample uses 100 DDIM steps, same as the paper.
+
+Unguided accuracy landed at 10.0 percent, which is chance, so the evaluator is not inventing a class signal. Noise alignment alone then climbs with lambda. RFM only and full NA-RFM both sit near 96 percent.
+
+| Setting | Accuracy | FID | Time (s/img, T4) |
+| --- | --- | --- | --- |
+| Unguided | 10.0% | 157.76 | 0.57 |
+| Noise alignment only, lambda=3 | 61.9% | 91.01 | 0.35 |
+| Noise alignment only, lambda=8 | 80.0% | 111.02 | 0.35 |
+| RFM only | 96.3% | 95.05 | 0.72 |
+| NA-RFM | 96.0% | 93.48 | 0.62 |
+
+### Comparison with Table 2 of the paper (Section 5c)
+
+At 256 images per class, the paper reports 97.9 percent for NA-RFM (Figure 7) and 94.3 percent for RFM only (Figure 8). My accuracies are within about 1 to 2 points of those, which I take as a strong match.
+
+FID is much higher than Table 2. I got roughly 90 to 160, and the paper reports roughly 15 to 40. The paper used 2,048 images per class. FID is biased upward when the sample is smaller, so I do not treat these FID numbers as a disagreement with the paper.
+
+The accuracy ordering matches. Unguided is far below noise alignment alone, and noise alignment alone stays below RFM only and NA-RFM, which are nearly tied.
+
+One thing does not match. In my runs RFM only is slightly ahead of NA-RFM (96.3 percent versus 96.0 percent). The paper has NA-RFM slightly ahead. I think this is seed variance at 256 images per class.
+
+### Issues encountered
+
+- The Drive backup from November 10 did not restore when I resumed on November 29. I had to rebuild the offline parts from scratch, and that cost about 90 minutes.
+- CUDA disconnected while I was re-running Section 2. I had to use Runtime, then Disconnect and delete runtime, then reconnect to a T4.
+- Three argument-parsing quirks showed up in Sections 5b and 5c. `run_cifar10_na_rfm.py` takes `--classes` as one class, not a space-separated list, so I looped over classes one at a time. `run_cifar10_na_only.py` wants `--class-idx`, not `--classes`. `evaluate_saved_samples.py` wants `--targets` as a comma-separated string, so I joined the class ids with commas.
+- The NA-only script did not save accuracy, even with `--eval-mode hf_convnext`. I loaded ConvNeXt-Tiny from `ahsanjavid/convnext-tiny-finetuned-cifar10` myself and scored the 2,560 generated images for `na_lambda3` and `na_lambda8`.
+- `figures/` was missing, so one `plt.savefig` in Section 5a failed. I added a cell that runs `Path("figures").mkdir(exist_ok=True)` before the save.
+
+### What worked well
+
+- Backing up each class to Google Drive right after that class finished saved several hours when a session dropped.
+- A per-class loop with `if class_folder.exists(): continue` made it easy to resume after an interruption. Finished classes were skipped.
+- A small keep-alive snippet in the browser console kept the T4 from idle-disconnecting during the long overnight stretch, which was about 3 hours.

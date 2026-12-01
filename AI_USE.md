@@ -174,3 +174,47 @@ Separate from AI use, I took the initiative this week to set up a meeting with P
 - Re-reading each file and report for any errors
 - The meeting with Prof. Wang on the Q2 direction
 - Submitting to Gradescope and maintaining the GitHub repo
+
+---
+
+## NA-RFM Replication Phase (Nov 29 to Nov 30, 2026)
+
+I came back to the repo at the end of November to finish the November 4 NA-RFM assignment and fold it into the December 4 final. Claude was the main assistant again. I ran every cell myself on a Colab T4.
+
+### Understanding the Nov 4 assignment
+
+I pasted the assignment PDF and the starter notebook PDF into Claude and asked for one ordered list of what to do. That gave me a map of the five settings, the difference between `--class-idx` and `--classes`, and a rough sense of timing on a T4 versus an A100. I checked that list against the assignment before I started sampling.
+
+### Starter notebook extension (Section 5a, 5b, 5c)
+
+The starter notebook covered one class. I needed all ten. Claude drafted the per-class loop versions of the five sampling cells, the Section 5a extension that builds offline parts for the nine classes besides automobile, and the Section 5c cell that reads `quality.json`. I pasted each draft into Colab, ran it, and kept the version whose folders and numbers matched what the scripts actually wrote.
+
+### Debugging argument parsing
+
+Three errors showed up one after another.
+
+- `run_cifar10_na_rfm.py --classes "0 1 2 3 4 5 6 7 8 9"` failed because `--classes` expects one class, not a space-separated list. The fix was a loop, one class at a time.
+- `run_cifar10_na_only.py --classes 0` failed because that script uses `--class-idx`, not `--classes`.
+- `evaluate_saved_samples.py --targets "0 1 ..."` failed because `--targets` wants commas, not spaces. The fix was `",".join()`.
+
+For each one I pasted the traceback into Claude, applied the fix, and reran the cell.
+
+### Google Drive backup and restore workflow
+
+Sessions on the T4 kept dropping, and a November 10 Drive backup did not restore on November 29. Claude designed the `backup(src, name)` and `restore(name, dst)` helpers, and suggested saving after each class inside the sampling loop rather than only after a full row. That way a disconnect loses at most the class that was in progress. Claude also wrote a small keep-alive JavaScript snippet for the browser console so the T4 would not idle-disconnect during the long run.
+
+### Manual classifier accuracy for NA-only rows
+
+The NA-only script did not save accuracy, even with `--eval-mode hf_convnext`. Claude wrote a one-off cell that loads ConvNeXt-Tiny from `ahsanjavid/convnext-tiny-finetuned-cifar10`, walks the 2,560 generated images for a setting, and prints per-class accuracy plus the average. I used that cell for `na_lambda3` and `na_lambda8`, and I checked a few printed counts against the image folders before trusting the average.
+
+### LaTeX replication section and README updates
+
+Claude helped draft the NA-RFM section for the December 4 Overleaf report, and helped draft the NA-RFM section of this README, these notes, and this AI use writeup. I rewrote anything that did not match the run I actually did. The Overleaf report itself is still a separate update.
+
+### Verification
+
+- Every number in the NA-RFM table comes from the notebook output, not from an AI estimate.
+- The AUCs were printed by the notebook and copied into the README and NOTES.
+- FID values were printed by `evaluate_saved_samples.py` and read from the JSON it wrote.
+- The comparison with the paper comes from Figures 7 and 8, which I looked up by hand. I did not ask the model to recall those numbers.
+- Each drafted code cell was executed on the Colab T4, and I checked the output before accepting it.

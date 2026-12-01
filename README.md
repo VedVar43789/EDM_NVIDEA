@@ -5,26 +5,34 @@
 
 ## Overview
 
-This repository holds the Quarter 1 capstone for DSC 180A. The project studies the EDM paper (Karras et al., NeurIPS 2022) and classifier-free guidance (CFG). Experiments use the NVIDIA pretrained EDM models on CIFAR-10 and a small class-conditional U-Net on MNIST.
+This repository holds the Quarter 1 capstone for DSC 180A. It now contains two pieces of work.
 
-Sampling covers the unconditional and class-conditional settings, followed by a sweep over the guidance weight w. Recorded metrics include label accuracy, FID, and per-class FID. For Quarter 2, after a meeting this week with Prof. Yusu Wang, our team is pivoting from image steering to continuous diffusion for text generation. The EDM design-space view transfers directly to the continuous embedding space used by methods like Diffusion-LM, DiffuSeq, and CDCD.
+The first is the November 6 checkpoint. That part studies the EDM paper (Karras et al., NeurIPS 2022) and classifier-free guidance (CFG). Experiments use the NVIDIA pretrained EDM models on CIFAR-10 and a small class-conditional U-Net on MNIST. Sampling covers the unconditional and class-conditional settings, followed by a sweep over the guidance weight w. Recorded metrics include label accuracy, FID, and per-class FID.
+
+The second is a replication of NA-RFM on CIFAR-10 (Wang, Belkin, and Wang, ICML 2026). I did this for the November 4 assignment and included it in the December 4 Q1 final. It steers an OpenAI improved DDPM checkpoint with noise alignment and recursive feature machines, and compares five sampling settings against Table 2 of that paper.
+
+For Quarter 2, after a meeting with Prof. Yusu Wang, our team is pivoting from image steering to continuous diffusion for text generation. The EDM design-space view transfers directly to the continuous embedding space used by methods like Diffusion-LM, DiffuSeq, and CDCD.
 
 ## Quick Start
 
 1. Install dependencies: `pip install -r requirements.txt`
 2. Open `notebooks/cifar10_edm_lab.ipynb` on a GPU runtime and run every cell top to bottom (about 1 hour on an NVIDIA A100 using Google Colab Pro).
 3. Open `notebooks/guidance_mnist.ipynb` on CPU or GPU and run every cell top to bottom (about 60 to 75 minutes on CPU, 10 to 20 minutes on GPU).
-4. All figures export to `figures/`, metrics write to `results/`, and generated samples cache in `outputs/`.
-5. Compile the report at `report/main.tex` to produce the submission PDF.
+4. Open `notebooks/narfm_cifar10_starter.ipynb` on a Colab GPU and run every cell top to bottom (about 5 hours on a Tesla T4, often across more than one session).
+5. All figures export to `figures/`, metrics write to `results/`, and generated samples cache in `outputs/`.
+6. Compile the report at `report/main.tex` to produce the submission PDF.
 
 ## Repository Structure
 
 | Path | Contents |
 | --- | --- |
 | `notebooks/` | Lab notebooks: `cifar10_edm_lab.ipynb` and `guidance_mnist.ipynb` |
+| `notebooks/narfm_cifar10_starter.ipynb` | NA-RFM replication on CIFAR-10 for the December 4 final |
 | `scripts/` | Optional helper scripts used outside the notebooks |
 | `figures/` | Plots and sample grids exported for the report |
+| `figures/NARFM/` | NA-RFM sample grids and the offline-parts figure |
 | `results/` | Metric files written by the notebooks, including CFG sweep JSON |
+| `results/narfm_summary.json` | Accuracy, FID, time per image, and RFM AUC from the five NA-RFM settings |
 | `report/` | LaTeX source `main.tex` and the compiled PDF `main.pdf` |
 | `downloads/` | Auto-created by notebooks for pretrained weights and data (~720 MB) |
 | `outputs/` | Auto-created by notebooks for cached generated samples |
@@ -107,6 +115,63 @@ CIFAR-10 CFG sweep (1,000 images per w, FID against the full 50,000-image CIFAR-
 
 Published EDM FIDs (1.97 unconditional, 1.79 class-conditional) use 50,000 samples per setting and are not directly comparable to these.
 
+## NA-RFM Replication on CIFAR-10
+
+### Overview
+
+This section replicates Wang, Belkin, and Wang, General and Efficient Steering of Diffusion Models (ICML 2026). I used the public na-rfm code together with Training-Free Guidance to steer an OpenAI improved DDPM checkpoint on CIFAR-10. The run follows Table 2 of that paper at 256 images per class, which is the scale the November 4 assignment asked for.
+
+### Setup
+
+Open `notebooks/narfm_cifar10_starter.ipynb` on a Google Colab GPU runtime and run the cells from top to bottom. The notebook installs two pinned checkouts on its own:
+
+- na-rfm at commit `8e9619bc6735b03d73056bfdc13dd3659b96e127` (https://github.com/isotrivial/na-rfm)
+- Training-Free Guidance (TFG) at commit `f8d17f3ec2f0e7377dedf7b7bc62fad15f36cb77` (https://github.com/YWolfeee/Training-Free-Guidance)
+
+Before any measurement, the notebook applies two code fixes:
+
+1. `repro/evaluate_saved_samples.py` in na-rfm loads CIFAR-10 under the old Hugging Face name `cifar10`, which the current `datasets` library rejects. The notebook points that load at `uoft-cs/cifar10`.
+2. `evaluations/utils/torch_sqrtm.py` in TFG imports a private SciPy function that fails on SciPy 1.16 unless another module loads first. The notebook adds `import scipy.linalg._matfuncs_sqrtm` before that private import.
+
+### Data and model
+
+The sampler uses the OpenAI improved DDPM CIFAR-10 checkpoint `openai_cifar10.pt` (210 MB, MD5 `2754c3e3c778ef6e0ab98e8aacaefaf9`). The notebook downloads it with gdown from the TFG shared Google Drive folder and checks the hash. CIFAR-10 images come from Hugging Face `uoft-cs/cifar10` (about 140 MB). The FID reference is the NVLabs CIFAR-10 feature file. Total downloads are about 700 MB, and the hashes are checked on first run.
+
+### Runtime
+
+I tested this on Google Colab Pro with a Tesla T4. The full replication took about 5 hours of wall-clock time, spread across several sessions on November 29 and November 30. Mount Google Drive and use the backup and restore helpers in the notebook. A dropped session then keeps every class that already finished.
+
+### Reproducing Figures and Tables
+
+| Item | Content | Notebook Section | Output File |
+| --- | --- | --- | --- |
+| Figure NARFM-1 | Mean image and PCA directions for airplane and cat | Section 5a | `figures/NARFM/offline_parts.png` |
+| Table NARFM-1 | RFM AUC per class on held-out validation | Section 5a | Printed in the notebook, also in `results/narfm_summary.json` |
+| Figure NARFM-2 | Unguided sample grid | Section 5b-1 | `figures/NARFM/grid_unguided.png` |
+| Figure NARFM-3 | Noise alignment only, lambda = 3 | Section 5b-2 | `figures/NARFM/grid_na_lambda3.png` |
+| Figure NARFM-4 | Noise alignment only, lambda = 8 | Section 5b-3 | `figures/NARFM/grid_na_lambda8.png` |
+| Figure NARFM-5 | RFM only sample grid | Section 5b-4 | `figures/NARFM/grid_rfm_only.png` |
+| Figure NARFM-6 | NA-RFM sample grid | Section 5b-5 | `figures/NARFM/grid_na_rfm.png` |
+| Table NARFM-2 | Accuracy, FID, and time for the five settings | Section 5c | `results/narfm_summary.json` |
+
+### Observed Results
+
+256 images per class, 100 DDIM steps, seeds 0 to 255. Accuracy uses a ConvNeXt-Tiny evaluator. FID is per-class FID against 6,000 real CIFAR-10 images. Time is seconds per image on a T4.
+
+| Setting | Accuracy | FID | Time (s/img, T4) |
+| --- | --- | --- | --- |
+| Unguided | 10.0% | 157.76 | 0.57 |
+| Noise alignment only, lambda=3 | 61.9% | 91.01 | 0.35 |
+| Noise alignment only, lambda=8 | 80.0% | 111.02 | 0.35 |
+| RFM only | 96.3% | 95.05 | 0.72 |
+| NA-RFM | 96.0% | 93.48 | 0.62 |
+
+### Comparison with the paper
+
+The accuracy ordering matches Table 2. Unguided sits at chance, noise alignment alone climbs as lambda grows, and RFM only and NA-RFM both land near the ceiling. NA-RFM reaches about 96 percent here. At the same 256 images per class, the paper reports 97.9 percent for NA-RFM (Figure 7) and 94.3 percent for RFM only (Figure 8). My numbers, 96.0 percent and 96.3 percent, sit close to those.
+
+FID is not a direct comparison. The paper uses 2,048 images per class and reports FID roughly between 15 and 40. This run uses 256 images per class, and that smaller count pushes FID up into the 90 to 160 range. One small difference remains. In these runs RFM only is slightly ahead of NA-RFM (96.3 percent versus 96.0 percent), while the paper has NA-RFM slightly ahead. At this sample count that gap is within seed noise.
+
 ## Report
 
 Source: `report/main.tex`. Compiled PDF: `report/main.pdf`.
@@ -129,6 +194,9 @@ Overleaf compiles the report directly without the local commands.
 - NVIDIA EDM code: https://github.com/NVlabs/edm
 - Ho, J., and Salimans, T. Classifier-Free Diffusion Guidance. NeurIPS 2021 Workshop on Deep Generative Models.
 - CIFAR-10 ResNet-56 classifier: https://github.com/chenyaofo/pytorch-cifar-models
+- Wang, Belkin, and Wang. General and Efficient Steering of Diffusion Models. ICML 2026. https://arxiv.org/abs/2602.11395
+- na-rfm code: https://github.com/isotrivial/na-rfm
+- Training-Free Guidance code: https://github.com/YWolfeee/Training-Free-Guidance
 
 ## Contribution Statement: Human and AI
 
@@ -137,6 +205,7 @@ This project was carried out by Vedant Vardhaan with mentorship from Prof. Yusu 
 **My own work:**
 
 - Running every experiment end to end on Google Colab A100 (CIFAR-10 and MNIST notebooks)
+- Running the NA-RFM replication end to end on a Colab T4 across November 29 and November 30, including the offline parts, the five sampling settings, and the metric table for the December 4 final
 - Writing the Part 3 and Part 6 cells that the notebooks ask students to fill in
 - Interpreting every figure and table, writing all answers to notebook questions in my own words
 - Deciding what the report should argue and in what order
@@ -152,6 +221,7 @@ This project was carried out by Vedant Vardhaan with mentorship from Prof. Yusu 
 - Restructuring my draft prose into tighter sections, fixing LaTeX issues (citations rendering as "?", figure path mismatches, subcaption layout)
 - Drafting the README structure, the AI use appendix format, and the NOTES.md scaffolding
 - Rephrasing sections of the report into more natural, concise language once I had written the first-pass content
+- Drafting the per-class sampling loops, the Drive backup helpers, and the NA-RFM section of this README. I ran every cell and kept only output that matched the notebook
 
 **Verification I did on AI output:**
 
