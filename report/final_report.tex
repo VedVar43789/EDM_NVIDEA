@@ -1,0 +1,389 @@
+% !TEX TS-program = xelatex
+% !BIB TS-program = bibtex
+\documentclass[12pt,letterpaper]{article}
+\usepackage{style/dsc180reportstyle}
+\usepackage{subcaption}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Title and Authors
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\title{Steering Diffusion Models: From Classifier-Free Guidance on CIFAR-10 to Training-Free NA-RFM Replication}
+
+\author{Vedant Vardhaan \\
+  {\tt vvardhaan@ucsd.edu} \\\And
+  Prof. Yusu Wang (Mentor) \\
+  {\tt yusuwang@ucsd.edu} \\}
+
+\begin{document}
+\maketitle
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Abstract and Links
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\begin{abstract}
+Diffusion models produce great images, but their behavior depends on many tangled design choices and on how we choose to steer them toward a requested class or attribute. This Quarter 1 project walks through steering in two stages. First, we study the EDM framework by Karras et al. and classifier-free guidance (CFG), using NVIDIA pretrained CIFAR-10 models to measure how guidance weight trades off label accuracy, overall realism (FID), and per-class realism (FID\_class), and we repeat the sweep on MNIST with a small U-Net trained from scratch. We also train two small CFG networks on 100 and 1,000 CIFAR-10 images to observe memorization in the low-data regime. Second, we replicate Table 2 of the NA-RFM paper (Wang, Belkin, Wang, ICML 2026) on CIFAR-10. We build the method's two offline parts (Gaussian denoisers and RFM feature directions) for all ten classes, then run five sampling settings at 256 images per class each and compare our numbers with the paper. NA-RFM reaches 96.0 percent label accuracy on our runs, close to the paper's 97.9 percent at the same sample budget, without any retraining of the base diffusion model. These two pieces together map the design space of guided and training-free diffusion steering, and lay the groundwork for the Quarter 2 project where we measure when a continuous diffusion language model makes its decisions about sentence structure, word category, and exact word choice.
+\end{abstract}
+
+\begin{center}
+Code: \url{https://github.com/VedVar43789/EDM_NVIDEA}
+\end{center}
+
+\maketoc
+\clearpage
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Main Contents
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section{Introduction}
+
+\subsection{Problem}
+
+Diffusion models are the family behind most recent image generation systems, from Stable Diffusion to DALL-E 2. They start from pure noise and gradually denoise it into a clean image. The details are the hard part: noise schedule, sampler, preconditioning, and network architecture all interact. The EDM paper by Karras et al. showed these choices are mostly independent and can be studied one at a time \citep{karras2022edm}. That view is now the standard foundation for steering diffusion models.
+
+This project focuses on one question: given a pretrained diffusion model, how do we steer what it generates, and how do we know the steering worked? Two families answer this. Classifier-free guidance (CFG) by Ho and Salimans \citep{ho2022cfg} trains one network with the class label dropped on some examples, then at sampling time mixes the conditional and unconditional predictions. Training-free steering, best represented by NA-RFM \citep{wang2026narfm}, keeps the base model completely frozen and only touches the sampling trajectory.
+
+This report studies both. Section 2 runs CFG on pretrained EDM models for CIFAR-10 and on a small MNIST U-Net we train ourselves. Section 3 replicates Table 2 of the NA-RFM paper on CIFAR-10. Section 4 ties the lessons together and bridges to the Quarter 2 project on continuous diffusion for text.
+
+
+\subsection{Literature Review and Prior Work}
+
+Diffusion models trace back to Sohl-Dickstein et al. \citep{sohldickstein2015}. Ho et al. formalized the training loss in DDPM \citep{ho2020ddpm}, and Song et al. unified the field under a stochastic differential equation framework \citep{song2021sde}, introducing the deterministic probability flow ODE used by most fast samplers today.
+
+Our main reference for the design space is EDM \citep{karras2022edm}. It splits diffusion into four independent parts: sampler, training recipe, preconditioning, and network. On CIFAR-10, EDM reaches FID 1.79 class-conditional and 1.97 unconditional with only 35 network evaluations per image.
+
+For steering, classifier guidance by Dhariwal and Nichol \citep{dhariwal2021classifier} uses a separately trained noisy-image classifier to push samples toward a class. CFG by Ho and Salimans \citep{ho2022cfg} avoids that extra classifier by training one network with the label dropped on a fraction of examples (10 percent in our setup). At sampling time, the conditional and unconditional predictions are mixed with weight $w$. CFG is now the standard in text-to-image diffusion and the method we study in Section 2.
+
+NA-RFM \citep{wang2026narfm} pushes further: it steers a completely frozen model. In the high-noise part of sampling, noise alignment pulls the denoiser toward a per-class Gaussian direction built from PCA of training images. In the low-noise part, RFM steering edits hidden features of one block of the network along a class direction. Both parts take minutes per class on a GPU. Section 3 reproduces the paper's CIFAR-10 result.
+
+For the Quarter 2 project on continuous text diffusion, we start from two 2026 papers: Flow Map Language Models (FLM) by Lee et al. \citep{lee2026flm}, which stores words as one-hot vectors and runs diffusion in simplex space, and Embedded Language Flows (ELF) by Hu et al. \citep{hu2026elf}, which stores words as T5 meaning vectors and runs diffusion in that embedding space. Supporting references include Biroli et al. \citep{biroli2024dynamical}, on when image diffusion models commit to a sample, and Kynkaanniemi et al. \citep{kynkaanniemi2024interval}, on applying guidance only in a limited noise interval.
+
+
+\subsection{Data}
+
+\textbf{CIFAR-10} \citep{krizhevsky2009cifar}: 60,000 color images at 32x32 across 10 balanced classes, split 50,000 train and 10,000 test. CIFAR-10 is the main dataset for every experiment in this report. For CFG, we use all 50,000 training images as the FID reference, a pretrained ResNet-56 classifier that reaches 94.4 percent test accuracy for label accuracy, and class-stratified subsets of 100 and 1,000 training images for our own small training runs. For NA-RFM, we use 5,000 training images per class for the Gaussian denoiser's PCA, 1,000 training images per class for the RFM direction, and the paper's ConvNeXt-Tiny evaluator for label accuracy.
+
+\textbf{MNIST} \citep{lecun1998mnist}: 60,000 grayscale handwritten digits at 28x28 across 10 classes. We use MNIST as a faster testbed to confirm the CFG pattern we see on CIFAR-10 also holds on a model we train ourselves from scratch, with 10 percent label dropout and a small class-conditional U-Net.
+
+\textbf{Text data for Quarter 2 (planned):} We will build small template-sentence datasets with labeled structure, category, and exact word, plus toy symbol sequences for the formula sanity check. We will also use OpenWebText and LM1B from the FLM and ELF training distributions as a real-text check, and text8 if we need a cheaper fallback.
+
+\section{EDM and Classifier-Free Guidance}
+
+This section studies CFG on pretrained CIFAR-10 models, and confirms the pattern holds on MNIST. All CIFAR-10 CFG experiments ran on a Google Colab A100 GPU. The MNIST sweep ran on the same GPU for speed. Every figure and table is reproducible from the commands in the project README.
+
+\subsection{Generation with Pretrained EDM Models}
+
+Figure \ref{fig:uncond_grid} shows 30 unconditional samples from the pretrained EDM model, with recognizable objects across the 10 classes even without any class input. Figure \ref{fig:cond_grid} shows conditional samples arranged with one class per row and the same starting noise in each column. The class input picks what the image is of, while the noise fixes most of the pose and background.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figure/uncond_grid.png}
+\caption{Unconditional CIFAR-10 samples from the pretrained EDM model (seed 0).}
+\label{fig:uncond_grid}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figure/cond_grid.png}
+\caption{Conditional samples from the pretrained EDM model, one class per row, same starting noise in each column.}
+\label{fig:cond_grid}
+\end{figure}
+
+\subsection{Inside the Sampler and the Role of CFG}
+
+Figure \ref{fig:traj_uncond} shows what the EDM deterministic sampler does. At each noise level, the top row is the current noisy image and the bottom row is the denoiser's clean-image estimate. At the highest noise (sigma = 80) the estimate is a gray or brownish blur close to the average CIFAR-10 image. The object identity becomes recognizable around sigma between 1 and 3, and below about sigma = 0.5 the image barely changes anymore.
+
+Figure \ref{fig:traj_cfg} compares the conditional model at $w = 1$ with CFG at $w = 4$, both targeting class \texttt{cat} and starting from the same noise. CFG at $w = 4$ locks onto the cat class visibly earlier (around sigma = 7 to 10 rather than sigma = 4 to 5), and the low-noise images are sharper, more saturated, and more stereotypically cat-like.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figure/uncond_trajectory.png}
+\caption{Unconditional sampler trajectory. The denoiser estimate (lower rows) goes from a gray blur at high noise to a clear object around sigma = 1 to 3.}
+\label{fig:traj_uncond}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{\linewidth}
+    \centering
+    \includegraphics[width=0.95\linewidth]{figure/cfg_trajectory_w1.png}
+    \caption{Conditional model, $w = 1$.}
+\end{subfigure}
+\vspace{0.5em}
+\begin{subfigure}{\linewidth}
+    \centering
+    \includegraphics[width=0.95\linewidth]{figure/cfg_trajectory_w4.png}
+    \caption{CFG, $w = 4$.}
+\end{subfigure}
+\caption{Trajectory toward class cat, same starting noise. Larger $w$ commits to the class earlier and produces more canonical cat features at low noise.}
+\label{fig:traj_cfg}
+\end{figure}
+
+\subsection{CFG Sweep: Accuracy vs. Realism}
+
+The main CFG result is the sweep over $w$. For each value of $w \in \{0, 1, 1.5, 2, 3, 4\}$ we generate 1,000 images, with 100 images per class, using the same starting noise across all values of $w$. We measure three numbers for each setting: label accuracy from the ResNet-56 classifier, overall FID against all 50,000 CIFAR-10 training images, and per-class FID averaged over the 10 classes (FID\_class). Results are in Table \ref{tab:cfg_sweep} and Figure \ref{fig:cfg_sweep}.
+
+Label accuracy jumps from chance at $w = 0$ to 95 percent at $w = 1$ and saturates near 99 percent after that. Overall FID stays flat until $w = 1.5$ and then climbs, which is expected: CFG shrinks within-class variety, so the 1,000-image generated set looks less diverse than the 50,000-image reference. FID\_class, which compares each class only with real images of that class, is lowest at $w = 1.5$ and rises on either side. This gives a visible sweet spot around $w = 1.5$ where samples are both accurate and realistic by the per-class measure.
+
+The two FIDs tell different stories, so we report both. Our absolute FIDs are much higher than the published EDM numbers of 1.79 and 1.97, because EDM uses 50,000 samples and we use 1,000 per setting. FID is biased upward with small samples, so the two are not directly comparable. We only compare settings here with each other.
+
+\begin{table}[htbp]
+\centering
+\caption{CFG sweep on CIFAR-10, 1,000 generated images per $w$, 100 per class.}
+\label{tab:cfg_sweep}
+\begin{tabular}{cccc}
+\toprule
+$w$ & Label Accuracy & FID & FID\_class \\
+\midrule
+0 & 11.5\% & 31.18 & -- \\
+1 & 95.3\% & 31.33 & 112.1 \\
+1.5 & 98.7\% & 31.45 & 107.6 \\
+2 & 98.8\% & 33.05 & 108.9 \\
+3 & 99.5\% & 36.06 & 112.5 \\
+4 & 98.9\% & 39.06 & 117.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figure/cfg_sweep.png}
+\caption{CFG sweep plots. Label accuracy saturates by $w = 1.5$. Overall FID grows past $w = 1.5$. FID\_class is lowest at $w = 1.5$ and the class histogram at $w = 0$ shows the unconditional model's natural balance.}
+\label{fig:cfg_sweep}
+\end{figure}
+
+\subsection{Small-Subset Training and Memorization}
+
+Figure \ref{fig:small_training} shows two reduced EDM networks trained from scratch on 100 and 1,000 CIFAR-10 images, both for 20,000 updates with 10 percent label dropout. The architecture is a smaller SongUNet than EDM's released model (64 channels, channel multipliers [1, 2, 2], two residual blocks, attention at 16x16), small enough to fit in a notebook run. Training uses EDM's loss and preconditioning. Loss decreases steadily in both runs, but FID of unconditional samples drawn from each snapshot actually gets worse over time: from 78.7 at step 4,000 to 110.8 at step 20,000 for the 100-image run, and from 90.2 to 129.8 for the 1,000-image run.
+
+This is memorization, which the EDM paper predicts in the low-data regime. With so few training images, the best possible denoiser essentially copies them. Figure \ref{fig:nearest} confirms this: generated samples from the final snapshot sit very close to their nearest training images in pixel space, especially for the 100-image run. The 1,000-image samples look blurrier because 20,000 updates fully memorize 100 images but only partly memorize 1,000. The run is a pipeline test more than a real training run, which is the point of the exercise.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figure/training_loss_fid.png}
+\caption{Training loss (left, log scale) and FID across snapshots (right). Loss drops, FID rises: the signature of memorization in the low-data regime.}
+\label{fig:small_training}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{\linewidth}
+    \centering
+    \includegraphics[width=0.95\linewidth]{figure/nearest_100.png}
+    \caption{100 training images.}
+\end{subfigure}
+\vspace{0.5em}
+\begin{subfigure}{\linewidth}
+    \centering
+    \includegraphics[width=0.95\linewidth]{figure/nearest_1000.png}
+    \caption{1,000 training images.}
+\end{subfigure}
+\caption{Each generated sample (top row of each panel) sits next to its closest training image (bottom row). The match confirms memorization.}
+\label{fig:nearest}
+\end{figure}
+
+\subsection{MNIST CFG Validation}
+
+We repeated the CFG sweep on MNIST with a small class-conditional U-Net trained from scratch, to confirm the pattern we see on CIFAR-10 holds in a model we built ourselves. The U-Net is pixel-space (64 channels, embedding size 256), and conditioning is injected through two embedding tables, one for time and one for the digit (11 entries: 10 digits plus a no-request label). Table \ref{tab:mnist_cfg} and Figure \ref{fig:mnist_cfg_grid} show the sweep for 40 samples per $w$, target digit 3, seed 42.
+
+The pattern matches CIFAR-10. Target match jumps from chance at $w = 0$ to near-perfect at $w = 1$, and by $w = 5$ the samples become nearly identical to each other. That is the same loss of diversity we see on CIFAR-10 at high $w$. At $w = 2$, one of the generated 3s has a slightly malformed top loop that the classifier still accepts, which illustrates why target match alone does not capture image quality.
+
+\begin{table}[htbp]
+\centering
+\caption{MNIST CFG sweep, 40 samples per $w$, target digit 3, seed 42.}
+\label{tab:mnist_cfg}
+\begin{tabular}{cccc}
+\toprule
+$w$ & Target Match & Confidence & NFE per Image \\
+\midrule
+0 & 17.5\% & 0.179 & 16 \\
+1 & 97.5\% & 0.986 & 16 \\
+2 & 100\% & 1.000 & 32 \\
+5 & 100\% & 1.000 & 32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figure/mnist_your_w_sweep.png}
+\caption{MNIST CFG grid for target digit 3, seed 42. At $w = 0$ the request is ignored. From $w = 1$ onward the samples are all 3s, becoming bolder and more uniform as $w$ grows.}
+\label{fig:mnist_cfg_grid}
+\end{figure}
+
+\section{NA-RFM: Steering a Frozen Diffusion Model}
+
+Section 2 showed that CFG steers a diffusion model well, but needs the label-dropout trick baked into training. NA-RFM, by Wang, Belkin, and Wang \citep{wang2026narfm}, goes further: it steers a completely frozen pretrained diffusion model by touching only the sampling trajectory and the features of one middle block. This section reproduces Table 2 of the paper on CIFAR-10 at 256 images per class, as assigned in Week 6 of DSC 180A. All NA-RFM experiments ran on a Google Colab Pro Tesla T4 GPU over multiple sessions on November 29 to 30, 2026, with intermediate state saved to Google Drive for session safety.
+
+\subsection{Method Summary}
+
+NA-RFM has two stages, and both are applied on top of a pretrained diffusion model (OpenAI's improved DDPM on CIFAR-10) without changing any of its weights.
+
+\textbf{Noise alignment (NA).} For each class, fit a Gaussian denoiser using PCA on 5,000 training images of that class, keeping the mean image $\mu$ and the top 1,000 PCA directions $u_k$ with their variances $\nu_k$. The Gaussian denoiser outputs
+$$D(x; \sigma) = \mu + \sum_k \frac{\nu_k}{\nu_k + \sigma^2} \langle x - \mu, u_k \rangle u_k.$$
+During the early, high-noise part of sampling, mix the pretrained model's output with the per-class Gaussian denoiser's output using a weight $\lambda$. This is CFG with two Gaussian denoisers, and it steers the early steps toward images that live near the class distribution.
+
+\textbf{RFM steering.} For each class, fit a direction $v_{\mathrm{RFM}}$ in the feature space of input block 9 of the denoiser network (256 channels at 8x8 positions, 16,384 numbers in total). Collect block-9 features for 1,000 training images per class at noise level sigma around 0.21, then fit a Recursive Feature Machine classifier (Laplace kernel, bandwidth 100, regularization 1e-3, 5 iterations) separating the target class from the rest. Combine the top three eigenvectors of what RFM learned into $v_{\mathrm{RFM}}$. During the later, low-noise part of sampling, edit the block-9 features along $v_{\mathrm{RFM}}$ with weight $w_{\mathrm{RFM}}$, then apply CFG-style amplification again.
+
+Together, NA guides the trajectory early and RFM steers features late. The base diffusion model is never retrained. The offline parts take a few minutes per class on a GPU.
+
+\subsection{Offline Parts for All Ten Classes}
+
+Section 5a of the starter notebook builds both offline parts for the ten CIFAR-10 classes. The Gaussian denoiser for each class is 1,000 PCA directions fit on 5,000 training images; the RFM direction is fit on 1,000 training images per class with the hyperparameters above, then evaluated on 20 percent held out. Table \ref{tab:narfm_auc} shows the resulting RFM classifier AUC for each class.
+
+Cats are the hardest to separate (AUC 0.852), cars the easiest (0.969). This roughly matches the visual difficulty humans have distinguishing CIFAR-10 cats from dogs and deer, and the fact that cars have very consistent visual structure (wheels, body shape). Figure \ref{fig:offline_parts} shows the mean image and the first 8 PCA directions for airplane and cat, two visibly different classes.
+
+\begin{table}[htbp]
+\centering
+\caption{RFM classifier AUC per class, held out from 1,000 training images per class, block-9 features at sigma $\approx$ 0.21.}
+\label{tab:narfm_auc}
+\begin{tabular}{lc}
+\toprule
+Class & AUC \\
+\midrule
+airplane & 0.932 \\
+automobile & 0.969 \\
+bird & 0.881 \\
+cat & 0.852 \\
+deer & 0.895 \\
+dog & 0.891 \\
+frog & 0.953 \\
+horse & 0.894 \\
+ship & 0.951 \\
+truck & 0.946 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figure/offline_parts.png}
+\caption{Mean image and first 8 PCA directions for airplane (top) and cat (bottom). Grey is zero. Each direction is added to or subtracted from the mean to move along an axis of variation in that class.}
+\label{fig:offline_parts}
+\end{figure}
+
+\subsection{Five Sampling Settings}
+
+Section 5b of the notebook generates 256 images per class (2,560 per setting, 12,800 in total) for each of the five settings in Table \ref{tab:narfm_main}, using seeds 0 to 255 and 100 DDIM steps. Settings are:
+
+\begin{itemize}
+    \item \textbf{Unguided}: no noise alignment, no RFM steering, just the pretrained diffusion model.
+    \item \textbf{Noise alignment only, $\lambda = 3$}: NA on, mild strength, RFM off.
+    \item \textbf{Noise alignment only, $\lambda = 8$}: NA on, strong, RFM off.
+    \item \textbf{RFM only}: NA off, RFM on at every step, $w_{\mathrm{RFM}} = 1$ and amplification $s = 2$.
+    \item \textbf{NA-RFM}: both on, the paper's default settings.
+\end{itemize}
+
+Section 5c measures accuracy with the paper's ConvNeXt-Tiny evaluator, FID per class against 6,000 real CIFAR-10 images of that class averaged over ten classes, and sampling time per image at batch size 64 on T4. The NA-only script in the paper's code does not save accuracy with its default settings, so we loaded the ConvNeXt-Tiny classifier from Hugging Face and ran it over the generated images ourselves. The main result is Table \ref{tab:narfm_main}.
+
+\begin{table}[htbp]
+\centering
+\caption{Five-setting replication of Table 2 of \citet{wang2026narfm}, at 256 images per class, Tesla T4 GPU. Paper values are reported in Figures 7 and 8 at 256 images per class for accuracy. FID values in the paper's Table 2 used 2,048 images per class and are not directly comparable to ours; we quote their rough magnitudes for orientation.}
+\label{tab:narfm_main}
+\begin{tabular}{lcccc}
+\toprule
+Setting & Accuracy (ours) & Accuracy (paper) & FID (ours) & Time (s/img) \\
+\midrule
+Unguided & 10.0\% & -- & 157.76 & 0.57 \\
+NA only, $\lambda = 3$ & 61.9\% & -- & 91.01 & 0.35 \\
+NA only, $\lambda = 8$ & 80.0\% & -- & 111.02 & 0.35 \\
+RFM only & 96.3\% & 94.3\% & 95.05 & 0.72 \\
+NA-RFM & 96.0\% & 97.9\% & 93.48 & 0.62 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table 4 contains the main quantitative result. Qualitative sample grids for each setting are available in the project repository under \texttt{figures/NARFM/}; we omit them from the report because the per-class grids are long vertical strips that do not render well at page width.
+
+\subsection{Comparison with the Paper}
+
+Our replication matches the paper on the important things. The ordering of accuracies across settings is the one the paper describes: unguided at chance, noise alignment alone saturates below RFM, and RFM only and NA-RFM both reach near-ceiling accuracy around 96 percent. Our NA-RFM accuracy of 96.0 percent is within two points of the paper's 97.9 percent at the same sample count, and our RFM only of 96.3 percent is two points above the paper's 94.3 percent.
+
+Where we differ is on the relative order of RFM only and NA-RFM. The paper has NA-RFM slightly ahead; our runs have RFM only ahead by 0.3 points. At 256 images per class this is within seed-level noise, and the paper itself notes that NA-RFM's advantage at this sample budget is small.
+
+Our FIDs are several times higher than the paper's Table 2. The paper uses 2,048 images per class and FID is biased upward with smaller samples, so this gap is expected rather than a reproduction failure. What matters is that FID is lowest at the two guided settings (93.48 for NA-RFM, 95.05 for RFM only), close to each other, with unguided much worse at 157.76.
+
+Timing cannot be directly compared with the paper (their Table 2 used batch 16 on an A100, ours is batch 64 on a T4), but comparing settings against each other our RFM only is slower than NA-RFM (0.72 vs 0.62 s/img), and NA alone is the fastest (0.35 s/img) since it uses one network call per step.
+
+The headline is that the method works as advertised. A completely frozen pretrained diffusion model reaches 96 percent class accuracy on CIFAR-10 using offline parts that take minutes per class.
+
+\section{Discussion and Quarter 2 Direction}
+
+\subsection{Takeaways}
+
+Across both halves of this project, the consistent lesson is that steering a diffusion model is a tradeoff. CFG on pretrained EDM models pushes accuracy from 11.5 percent to over 99 percent on CIFAR-10, but overall FID worsens past $w = 1.5$ and per-class FID has a visible sweet spot. On MNIST, the same pattern shows up in miniature, confirming it is not an artifact of the pretrained model. On our own small-data EDM networks, loss decreases but FID rises, which is memorization rather than failure. On NA-RFM, we get 96 percent accuracy from a completely frozen model using offline parts that cost minutes per class. In every case the tradeoff is accuracy versus realism and diversity. There is no free way to steer without paying somewhere.
+
+Three practical observations reinforce this. First, the sweet spot in CFG at $w = 1.5$ is not a special coincidence; it is where the accuracy curve has already saturated but the realism curves have not yet collapsed. Second, NA-RFM moves the entire tradeoff curve, because it reaches high accuracy without the within-class collapse that high-$w$ CFG causes: our NA-RFM grids show much more variety per class than our high-$w$ CFG grids. Third, the ordering of difficulty by class is consistent across methods, with cats and birds being the hardest classes in both the CFG accuracy sweep and the NA-RFM AUC table.
+
+\subsection{Quarter 2 Direction: Decision Times in Continuous Text Diffusion}
+
+For Quarter 2, our team (Vedant Vardhaan, Shiv Mehta, Vishudh Shah, mentored by Prof. Yusu Wang) is moving from image diffusion to continuous text diffusion. The project is titled \emph{When Do Diffusion Language Models Make Up Their Minds?} The guiding question: at what point during sampling does a diffusion language model commit to each part of a sentence, and does the way words are stored change that timing?
+
+The idea builds on what we learned here. In image diffusion, object identity settles around sigma = 1 to 3 and texture is decided later. For text diffusion, the analog is a decision time: the noise level where each word stops changing. FLM \citep{lee2026flm} measures something similar with a decoding error rate but uses it only as an engineering fix. ELF \citep{hu2026elf} shows one qualitative example of coarse-to-fine decoding without measuring it. No one has compared when different levels of a sentence (pattern, word category, exact word) are decided, and no one has tested whether word representation changes that order.
+
+Our approach is noise-and-recover on labeled template sentences. We add noise at a chosen level, ask the denoiser to guess the clean sentence, and measure recovery accuracy at each level. The decision time for a level is the noise level where recovery becomes reliable. We train a controlled pair of small models with identical settings, one using one-hot word vectors (like FLM) and one using T5 meaning vectors (like ELF), so any difference in decision order comes from the representation alone. We then run the same measurement on released ELF and FLM checkpoints as a scale check.
+
+The connection to this report is direct. CFG's accuracy saturation is the image analog of sentence structure saturation. NA-RFM taught us that steering a frozen model is possible when we know where its features encode the attribute we want. For text, we want to know when features encode structure versus category versus word. If decisions happen at different times, targeted steering becomes possible, a text analog of Kynkaanniemi et al.'s limited-interval guidance \citep{kynkaanniemi2024interval}.
+
+Our hypothesis, written down before any Q2 experiments: meaning vectors decide coarse to fine (pattern, then category, then word), one-hot vectors decide all levels closer together. We will know before the Q2 checkpoint in February.
+
+
+\section{Conclusion}
+
+This project walked through two complementary approaches to steering diffusion models. Classifier-free guidance on pretrained EDM networks for CIFAR-10 and MNIST showed the standard accuracy-versus-realism tradeoff and confirmed the pattern across a pretrained model, our own small-data trained models, and a small MNIST U-Net. The NA-RFM replication on CIFAR-10 pushed further into training-free steering, reaching 96 percent class accuracy on a completely frozen diffusion model using offline parts that cost minutes per class. Together they map the current design space of guided and unguided diffusion steering on images, and set up the Quarter 2 project where we will measure the timing of decisions inside continuous text diffusion models.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Reference / Bibliography
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\makereference
+
+\bibliography{reference}
+\bibliographystyle{style/dsc180bibstyle}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Appendix
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\clearpage
+\makeappendix
+
+\subsection{Implementation Details}
+
+\textbf{EDM and CFG (Section 2).} CIFAR-10 experiments used NVIDIA's released EDM VP checkpoints \texttt{edm-cifar10-32x32-uncond-vp.pkl} and \texttt{edm-cifar10-32x32-cond-vp.pkl} with their EMA weights. The sampler is EDM's deterministic Heun sampler with 18 noise levels from sigma = 80 down to sigma = 0.002 using $\rho = 7$, costing 35 network evaluations per image. Label accuracy uses a pretrained ResNet-56 from the \texttt{chenyaofo/pytorch-cifar-models} repository. FID uses the NVIDIA EDM Inception reference statistics on 50,000 CIFAR-10 training images. The small-subset training in Part 6 uses a reduced SongUNet (64 channels, multipliers [1, 2, 2], 2 residual blocks, attention at 16x16) with EDM's preconditioning and loss, Adam optimizer at $2 \times 10^{-4}$, batch size 64, 20,000 updates, EMA decay 0.9 for the first 1,000 steps then 0.999. All CIFAR-10 CFG runs were on Google Colab Pro A100.
+
+\textbf{MNIST CFG.} The U-Net has 64 channels and embedding size 256. Time goes through a two-layer MLP; the digit goes through an embedding table of size 11 (10 digits plus a no-request label). Sampling uses the course's cosine path with 16 DDIM steps. Trained from scratch with 10 percent label dropout.
+
+\textbf{NA-RFM (Section 3).} Based on the paper's public code at \texttt{github.com/isotrivial/na-rfm} at commit \texttt{8e9619bc6735b03d73056bfdc13dd3659b96e127}, which in turn builds on the Training-Free-Guidance (TFG) code at \texttt{github.com/YWolfeee/Training-Free-Guidance} at commit \texttt{f8d17f3ec2f0e7377dedf7b7bc62fad15f36cb77}. The base diffusion model is the OpenAI improved DDPM CIFAR-10 checkpoint (210 MB), downloaded from the TFG shared Google Drive folder. The Gaussian denoiser's PCA uses 1,000 directions per class on 5,000 training images per class. The RFM direction is fit on block-9 features at sigma $\approx$ 0.21 (model step $t = 60$) using 1,000 training images per class, with Laplace kernel bandwidth 100, regularization $10^{-3}$, 5 iterations, and the top 3 eigenvectors combined. Evaluation uses the paper's ConvNeXt-Tiny classifier from \texttt{ahsanjavid/convnext-tiny-finetuned-cifar10}. The NA-only script does not save accuracy in its default mode, so a small helper runs the classifier over the generated images manually.
+
+Two one-line code fixes are applied automatically by the notebook: one updates the CIFAR-10 dataset name in na-rfm's FID script from \texttt{cifar10} to \texttt{uoft-cs/cifar10}, and one adds an explicit \texttt{scipy.linalg.\_matfuncs\_sqrtm} import in TFG's FID code to work with SciPy 1.16.
+
+All NA-RFM runs were on Google Colab Pro Tesla T4 across multiple sessions on November 29 to 30, 2026, with intermediate state saved to Google Drive after each sampling row for session safety. Total wall-clock time was about 5 hours.
+
+
+
+\subsection{AI Use}
+
+Per course policy, this appendix documents how AI assistants (primarily Claude by Anthropic, with Cursor for code edits and a small amount of ChatGPT for quick lookups) were used across the whole Quarter 1 project. A more detailed prompt log lives in \texttt{AI\_USE.md} in the project repository.
+
+\textbf{Understanding the assignment.} For each milestone (checkpoint, Nov 4 NA-RFM assignment, Dec 4 final), I pasted the course page, assignment PDFs, and relevant TA notes into Claude and asked for a consolidated deliverable breakdown. I cross-checked the output against the actual course page to confirm nothing was missed.
+
+\textbf{Paper summaries.} Rather than reading EDM, Diffusion-LM, DiffuSeq, CDCD, NA-RFM, FLM, and ELF cover to cover before starting experiments, I used Claude for plain-language summaries covering problem, methods, and takeaways. These were starting points for my own reading, not a substitute for it. For the papers I cited, I verified every specific claim (FID values, hyperparameters, method details) against the actual paper.
+
+\textbf{Code: notebook extensions.} The two ``Your turn'' cells in the checkpoint notebooks (CIFAR-10 Part 3 trajectory, MNIST Part 3 comparison) and the Section 5a, 5b, and 5c extensions in the NA-RFM notebook were drafted with AI help. I ran each generated cell and only kept versions that produced sensible figures or correct numbers.
+
+\textbf{Code: debugging.} Three categories of debugging used AI heavily. CUDA session disconnects on Colab required runtime resets. Three argument-parsing mismatches in the NA-RFM scripts (\texttt{--classes} as space-separated, \texttt{--class-idx} on the NA-only script, \texttt{--targets} as comma-separated) were caught by pasting error tracebacks into Claude. The NA-only script's missing accuracy output was fixed by writing a small ConvNeXt-Tiny classification cell.
+
+\textbf{Infrastructure.} The Google Drive backup and restore helpers, the per-class backup pattern inside sampling loops, and the keep-alive JavaScript for preventing Colab idle disconnects were AI-designed and I applied them with small tweaks. The initial GitHub repo scaffolding (folder layout, README skeleton, NOTES.md structure, requirements.txt) was done through Cursor.
+
+\textbf{Writing.} The workflow for this report was: write a rough first-pass of each section based on my own understanding of the experiments and papers, ask Claude to tighten language and cut redundancy, then rewrite anything that did not sound like me or did not match what I actually did. The content, the numbers, the ordering of sections, and the main claims are mine. The polishing was AI-assisted. AI also fixed LaTeX issues (empty bib file causing ``?'' citations, figure path mismatches, subcaption layout, overflowing tables).
+
+\textbf{Q2 direction.} Separate from AI use, I took the initiative to set up a meeting with Prof. Yusu Wang early in the quarter that led to the pivot from NA-RFM-on-Pet to continuous diffusion for text, and later meetings with our team (Shiv Mehta and Vishudh Shah) and Qingsong shaped the specific decision-time measurement project described in Section 4.2. AI helped find and summarize the FLM and ELF papers after those meetings but the direction and research question came from the meetings themselves.
+
+\textbf{Verification.} Every number in this report comes from my own notebook runs, not from AI estimates. Every paper claim was cross-checked against the actual source. Every AI-drafted code cell was executed on the target GPU and its output was inspected before being accepted. Every citation key in \texttt{reference.bib} maps to a real paper on arXiv or in a published venue.
+
+\textbf{Where AI was not used.} Running the notebooks (that was me on Colab), interpreting results, the meetings with Prof. Wang and Qingsong, planning the Q2 project with my teammates, and maintaining the GitHub repository.
+
+\end{document}
